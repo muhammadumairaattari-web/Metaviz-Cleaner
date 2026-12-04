@@ -1,0 +1,17 @@
+# Static site: no build step, publish the repo root.
+[build]
+  publish = "."
+
+# Service worker must always be re-checked so updates reach phones quickly.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "same-origin"
+    Permissions-Policy = "camera=(self), microphone=(self), geolocation=()"

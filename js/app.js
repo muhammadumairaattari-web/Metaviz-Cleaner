@@ -25,6 +25,7 @@ const ICON = {
   out: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/></svg>',
   cam: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   mic: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
+  minus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>',
   dash: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>',
   cal: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>',
 };
@@ -144,7 +145,7 @@ async function viewCleaner() {
     const t = l.task_templates;
     const sub = l.status === 'done' ? `Done ${fmtTs(l.completed_at)}` : l.status === 'skipped' ? 'Skipped' : (t.deadline_time ? `Due by ${fmtTime(t.deadline_time)}` : 'Any time today');
     return `<a class="task" href="#/task/${l.id}">
-      <div class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}">${l.status === 'done' ? ICON.check : ''}</div>
+      <div class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}">${l.status === 'done' ? ICON.check : l.status === 'skipped' ? ICON.minus : ''}</div>
       <div class="grow"><div class="t">${esc(t.title)}</div><div class="small muted">${sub}</div></div>
       ${t.photo_required && l.status === 'pending' ? '<span class="pill amber">Photo required</span>' : ''}
       ${st ? `<span class="pill ${st.cls}">${st.label}</span>` : ''}</a>`;
@@ -157,7 +158,7 @@ async function viewCleaner() {
         ${att?.check_in ? `<div class="chip">In ${fmtTs(att.check_in)}</div>` : ''}
         <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div>
       <div class="pcard"><div class="row" style="justify-content:space-between"><b>Today's progress</b><span class="small muted">${esc(fmtDate(d))}</span></div>
-        <div class="bar"><i style="width:${pct}%"></i></div><div class="small muted">${done} of ${logs.length} tasks done</div></div>
+        <div class="bar"><i style="width:${pct}%"></i></div><div class="small muted">${done} of ${logs.length} tasks finished</div></div>
     </div>
     <div class="main">
       <h2 class="h2">Today's tasks</h2>
@@ -294,8 +295,8 @@ async function viewTask(id) {
 }
 
 /* ---------- admin shell ---------- */
-function adminShell(active, inner) {
-  return `<div class="wrap">${inner}
+function adminShell(active, inner, cls = '') {
+  return `<div class="wrap ${cls}">${inner}
     <nav class="nav" aria-label="Main"><div>
       <a href="#/" class="${active === 'dash' ? 'on' : ''}">${ICON.dash}Dashboard</a>
       <a href="#/schedule" class="${active === 'sched' ? 'on' : ''}">${ICON.cal}Schedule</a>
@@ -317,8 +318,10 @@ async function cleanup30() {
 let cleaned = false;
 
 /* ---------- admin: dashboard ---------- */
-async function viewAdmin() {
-  loading();
+let refreshTimer;
+async function viewAdmin(silent = false) {
+  const scrollY0 = window.scrollY;
+  if (!silent) loading();
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const d = q.get('d') || todayStr();
   const isToday = d === todayStr();
@@ -358,7 +361,7 @@ async function viewAdmin() {
         <b style="color:var(--primary)">${dn}/${mine.length}</b></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
       ${mine.map((l) => { const st = logState(l); return `<a class="row" href="#/review/${l.id}" style="padding:6px 0;border-top:1px solid var(--line)">
-        <div class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}" style="width:22px;height:22px;border-radius:11px">${l.status === 'done' ? ICON.check.replace(/16/g, '12') : ''}</div>
+        <div class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}" style="width:22px;height:22px;border-radius:11px">${l.status === 'done' ? ICON.check.replace(/16/g, '12') : l.status === 'skipped' ? ICON.minus.replace(/16/g, '12') : ''}</div>
         <div class="grow small">${esc(l.task_templates.title)}</div>${st ? `<span class="pill ${st.cls}">${st.label}</span>` : ''}</a>`; }).join('') || '<div class="small muted">No tasks</div>'}
     </div>`;
   }).join('');
@@ -368,8 +371,8 @@ async function viewAdmin() {
       <div class="row"><div class="avatar">${esc((me.full_name || '?')[0])}</div>
         <div class="grow"><div class="small" style="opacity:.85">Admin</div><div style="font-size:18px;font-weight:700">${esc(me.full_name)}</div></div>
         <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div>
-      <div class="row"><input id="dt" type="date" value="${d}" aria-label="Date" style="max-width:180px;min-height:40px">
-        ${isToday ? '' : '<a class="chip" href="#/">Back to today</a>'}<span class="small grow" style="text-align:right;opacity:.85">${esc(fmtDate(d))}</span></div>
+      <div class="row" style="flex-wrap:wrap"><input id="dt" type="date" value="${d}" aria-label="Date" style="max-width:180px;min-height:40px">
+        ${isToday ? '' : '<a class="chip" href="#/">Back to today</a>'}<span class="small grow" style="text-align:right;opacity:.85;white-space:nowrap">${esc(fmtDate(d))}</span></div>
       <div class="stats"><div class="stat"><b>${done}</b><span>Done</span></div>
         <div class="stat amber"><b>${open.length}</b><span>Open</span></div>
         <div class="stat red"><b>${overdue.length}</b><span>Overdue</span></div></div>
@@ -378,9 +381,14 @@ async function viewAdmin() {
       ${alerts.map(([c, m]) => `<div class="alert ${c === 'red' ? 'red' : ''}">${m}</div>`).join('')}
       ${toReview ? `<div class="alert" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-dark)">${toReview} finished task${toReview > 1 ? 's' : ''} waiting for your review.</div>` : ''}
       <h2 class="h2">Cleaners</h2>
-      ${cards || '<div class="card muted center">No cleaners yet. Create users in Supabase and run 02_setup_users.sql.</div>'}
+      ${cards ? `<div class="cards">${cards}</div>` : '<div class="card muted center">No cleaners yet. Create users in Supabase and run 02_setup_users.sql.</div>'}
       <p class="small muted center">Photos and voice notes are deleted automatically after 30 days.</p>
-    </div>`);
+    </div>`, 'wide');
+  if (silent) window.scrollTo(0, scrollY0);
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    if (document.visibilityState === 'visible' && !document.querySelector('.ov') && /^(#\/?(\?.*)?)?$/.test(location.hash)) viewAdmin(true).catch(() => {});
+  }, 60000);
   document.getElementById('lo').onclick = logout;
   document.getElementById('dt').onchange = (e) => { location.hash = e.target.value === todayStr() ? '#/' : `#/?d=${e.target.value}`; };
 }
@@ -414,7 +422,7 @@ async function viewReview(id) {
     </div>
     <div class="bottom" style="bottom:64px"><div class="row">
       <button class="btn" id="ok" ${log.status === 'pending' ? 'disabled' : ''}>Looks good</button>
-      <button class="btn danger" id="redo">Do it again</button></div></div>`);
+      <button class="btn danger" id="redo">Do it again</button></div></div>`, 'mid');
 
   const review = async (status) => {
     const comment = document.getElementById('cm').value.trim() || null;
@@ -443,11 +451,11 @@ async function viewSchedule() {
   const groups = (people || []).map((p) => {
     const mine = tpls.filter((t) => t.assigned_to === p.id);
     return `<h2 class="h2">${esc(p.full_name)}</h2>` + (mine.map((t) => `
-      <div class="card row" style="${t.active ? '' : 'opacity:.55'}">
-        <div class="grow"><b>${esc(t.title)}</b>
+      <div class="card tpl" style="${t.active ? '' : 'opacity:.55'}">
+        <div class="info"><b>${esc(t.title)}</b>
           <div class="small muted">${when(t)}${t.deadline_time ? ' · by ' + fmtTime(t.deadline_time) : ''}${t.photo_required ? ' · photo' : ''}</div></div>
-        <button class="btn ghost sm" data-toggle="${t.id}" data-active="${t.active}">${t.active ? 'Pause' : 'Resume'}</button>
-        <button class="btn danger sm" data-del="${t.id}" aria-label="Delete">Delete</button></div>`).join('') || '<div class="card muted small">No tasks</div>');
+        <div class="acts"><button class="btn ghost sm" data-toggle="${t.id}" data-active="${t.active}">${t.active ? 'Pause' : 'Resume'}</button>
+        <button class="btn danger sm" data-del="${t.id}" aria-label="Delete">Delete</button></div></div>`).join('') || '<div class="card muted small">No tasks</div>');
   }).join('');
 
   app.innerHTML = adminShell('sched', `
@@ -466,7 +474,7 @@ async function viewSchedule() {
         <button class="btn" type="submit">Add task</button>
       </form>
       ${groups}
-    </div>`);
+    </div>`, 'mid');
   document.getElementById('lo').onclick = logout;
 
   document.getElementById('nf').onsubmit = async (e) => {
@@ -499,6 +507,7 @@ async function viewSchedule() {
 
 /* ---------- router ---------- */
 async function render() {
+  clearTimeout(refreshTimer);
   if (!me) return viewLogin();
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
   const [route, arg] = path.split('/');

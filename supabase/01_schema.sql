@@ -192,6 +192,15 @@ drop policy if exists proofs_delete on storage.objects;
 create policy proofs_delete on storage.objects for delete to authenticated
   using (bucket_id = 'proofs' and (public.is_admin() or (storage.foldername(name))[1] = auth.uid()::text));
 
+-- Table access for logged-in users (RLS above decides which rows each person can touch).
+-- Needed because this project does not auto-grant API access to new tables.
+grant usage on schema public to authenticated;
+grant select, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.task_templates to authenticated;
+grant select, update, delete on public.task_logs to authenticated;
+grant select, insert, delete on public.attachments to authenticated;
+grant select, insert, update on public.attendance to authenticated;
+
 -- Allow the logged-in app to call the helper functions.
 grant execute on function public.ensure_logs(date) to authenticated;
 grant execute on function public.is_admin() to authenticated;

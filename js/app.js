@@ -121,8 +121,9 @@ async function logout() {
 }
 
 /* ---------- cleaner: today ---------- */
-async function viewCleaner() {
-  loading();
+async function viewCleaner(silent = false) {
+  const scrollY0 = window.scrollY;
+  if (!silent) loading();
   const d = todayStr();
   await sb.rpc('ensure_logs', { p_date: d });
   let { data: att } = await sb.from('attendance').select('*').eq('user_id', me.id).eq('work_date', d).maybeSingle();
@@ -131,7 +132,7 @@ async function viewCleaner() {
     att = r.data;
   }
   const { data: logs, error } = await sb.from('task_logs')
-    .select('*, task_templates(title,photo_required,deadline_time)')
+    .select('*, task_templates(title,photo_required,deadline_time,once_date)')
     .eq('user_id', me.id).eq('task_date', d);
   if (error) throw error;
   logs.sort((a, b) => (a.task_templates.deadline_time || '99').localeCompare(b.task_templates.deadline_time || '99'));
@@ -140,7 +141,7 @@ async function viewCleaner() {
   const pct = logs.length ? Math.round((done / logs.length) * 100) : 0;
   const checkedOut = !!att?.check_out;
 
-  const items = logs.map((l) => {
+  const card = (l) => {
     const st = logState(l);
     const t = l.task_templates;
     const sub = l.status === 'done' ? `Done ${fmtTs(l.completed_at)}` : l.status === 'skipped' ? 'Skipped' : (t.deadline_time ? `Due by ${fmtTime(t.deadline_time)}` : 'Any time today');
@@ -149,7 +150,9 @@ async function viewCleaner() {
       <div class="grow"><div class="t">${esc(t.title)}</div><div class="small muted">${sub}</div></div>
       ${t.photo_required && l.status === 'pending' ? '<span class="pill amber">Photo required</span>' : ''}
       ${st ? `<span class="pill ${st.cls}">${st.label}</span>` : ''}</a>`;
-  }).join('');
+  };
+  const assignedHtml = logs.filter((l) => l.task_templates.once_date).map(card).join('');
+  const routineHtml = logs.filter((l) => !l.task_templates.once_date).map(card).join('');
 
   app.innerHTML = `<div class="wrap">
     <div class="hdr">
@@ -161,13 +164,19 @@ async function viewCleaner() {
         <div class="bar"><i style="width:${pct}%"></i></div><div class="small muted">${done} of ${logs.length} tasks finished</div></div>
     </div>
     <div class="main">
-      <h2 class="h2">Today's tasks</h2>
-      ${items || '<div class="card muted center">No tasks scheduled for today.</div>'}
+      ${assignedHtml ? `<h2 class="h2">Assigned by admin</h2>${assignedHtml}` : ''}
+      ${routineHtml ? `<h2 class="h2">Daily routine</h2>${routineHtml}` : ''}
+      ${logs.length ? '' : '<div class="card muted center">No tasks scheduled for today.</div>'}
     </div>
     <div class="bottom">${checkedOut
       ? `<div class="center muted">Checked out at ${fmtTs(att.check_out)}</div>`
       : `<button class="btn dark" id="co">Check out${open ? ` (${open} task${open > 1 ? 's' : ''} left)` : ''}</button>`}</div>
   </div>`;
+  if (silent) window.scrollTo(0, scrollY0);
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    if (document.visibilityState === 'visible' && !document.querySelector('.ov') && /^(#\/?(\?.*)?)?$/.test(location.hash)) viewCleaner(true).catch(() => {});
+  }, 45000);
   document.getElementById('lo').onclick = logout;
   const co = document.getElementById('co');
   if (co) co.onclick = async () => {
@@ -329,7 +338,7 @@ async function viewAdmin(silent = false) {
   if (!cleaned) { cleaned = true; cleanup30(); }
 
   const [{ data: logs, error }, { data: atts }, { data: people }] = await Promise.all([
-    sb.from('task_logs').select('*, task_templates(title,deadline_time,photo_required)').eq('task_date', d),
+    sb.from('task_logs').select('*, task_templates(title,deadline_time,photo_required,once_date)').eq('task_date', d),
     sb.from('attendance').select('*').eq('work_date', d),
     sb.from('profiles').select('id,full_name,role').eq('role', 'cleaner').order('full_name'),
   ]);
@@ -446,14 +455,14 @@ async function viewSchedule() {
   ]);
   if (error) throw error;
   const name = Object.fromEntries((people || []).map((p) => [p.id, p.full_name]));
-  const when = (t) => t.once_date ? `Once on ${t.once_date}` : (t.days.length === 7 ? 'Every day' : [...t.days].sort().map((i) => DAYS[i]).join(', '));
+  const when = (t) => t.once_date ? `Assigned for ${t.once_date}` : (t.days.length === 7 ? 'Every day' : [...t.days].sort().map((i) => DAYS[i]).join(', '));
 
   const groups = (people || []).map((p) => {
     const mine = tpls.filter((t) => t.assigned_to === p.id);
     return `<h2 class="h2">${esc(p.full_name)}</h2>` + (mine.map((t) => `
       <div class="card tpl" style="${t.active ? '' : 'opacity:.55'}">
         <div class="info"><b>${esc(t.title)}</b>
-          <div class="small muted">${when(t)}${t.deadline_time ? ' · by ' + fmtTime(t.deadline_time) : ''}${t.photo_required ? ' · photo' : ''}</div></div>
+          <div class="small muted">${t.once_date ? '<span class="pill amber" style="margin-right:6px">Assigned</span>' : ''}${when(t)}${t.deadline_time ? ' · by ' + fmtTime(t.deadline_time) : ''}${t.photo_required ? ' · photo' : ''}</div></div>
         <div class="acts"><button class="btn ghost sm" data-toggle="${t.id}" data-active="${t.active}">${t.active ? 'Pause' : 'Resume'}</button>
         <button class="btn danger sm" data-del="${t.id}" aria-label="Delete">Delete</button></div></div>`).join('') || '<div class="card muted small">No tasks</div>');
   }).join('');
@@ -467,8 +476,11 @@ async function viewSchedule() {
         <b>Add a task</b>
         <div><label for="ti">Task</label><input id="ti" type="text" required maxlength="120" placeholder="e.g. Clean the pantry"></div>
         <div><label for="as">Assign to</label><select id="as" required>${(people || []).map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join('')}</select></div>
-        <div><label>Repeats on</label><div class="days">${DAYS.map((n, i) => `<label><input type="checkbox" name="d" value="${i}" checked><span>${n}</span></label>`).join('')}</div></div>
-        <div><label for="od">…or only once on (optional)</label><input id="od" type="date"></div>
+        <div><label>Task type</label><div class="days">
+          <label><input type="radio" name="tp" value="routine" checked><span>Routine (repeats)</span></label>
+          <label><input type="radio" name="tp" value="assigned"><span>Assigned (one time)</span></label></div></div>
+        <div id="rt"><label>Repeats on</label><div class="days">${DAYS.map((n, i) => `<label><input type="checkbox" name="d" value="${i}" checked><span>${n}</span></label>`).join('')}</div></div>
+        <div id="as1" hidden><label for="od">Date to do it</label><input id="od" type="date" value="${todayStr()}"></div>
         <div><label for="dl">Deadline (optional)</label><input id="dl" type="time"></div>
         <label class="row" style="margin:0"><input id="pr" type="checkbox" style="width:22px;height:22px"> Photo is required</label>
         <button class="btn" type="submit">Add task</button>
@@ -477,11 +489,18 @@ async function viewSchedule() {
     </div>`, 'mid');
   document.getElementById('lo').onclick = logout;
 
+  document.querySelectorAll('input[name=tp]').forEach((r) => r.onchange = () => {
+    const a = document.querySelector('input[name=tp]:checked').value === 'assigned';
+    document.getElementById('rt').hidden = a;
+    document.getElementById('as1').hidden = !a;
+  });
   document.getElementById('nf').onsubmit = async (e) => {
     e.preventDefault();
-    const once = document.getElementById('od').value || null;
-    const days = [...document.querySelectorAll('input[name=d]:checked')].map((c) => Number(c.value));
-    if (!once && !days.length) return toast('Pick at least one day or a date.');
+    const type = document.querySelector('input[name=tp]:checked').value;
+    const once = type === 'assigned' ? (document.getElementById('od').value || null) : null;
+    const days = type === 'routine' ? [...document.querySelectorAll('input[name=d]:checked')].map((c) => Number(c.value)) : [];
+    if (type === 'assigned' && !once) return toast('Pick the date for this task.');
+    if (type === 'routine' && !days.length) return toast('Pick at least one day.');
     const { error: er } = await sb.from('task_templates').insert({
       title: document.getElementById('ti').value.trim(),
       assigned_to: document.getElementById('as').value,
@@ -540,6 +559,11 @@ async function loadMe(session) {
 }
 
 window.addEventListener('hashchange', render);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !me || document.querySelector('.ov')) return;
+  if (!/^(#\/?(\?.*)?)?$/.test(location.hash)) return;
+  (me.role === 'admin' ? viewAdmin(true) : viewCleaner(true)).catch(() => {});
+});
 sb.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_IN' && me && session && session.user.id === me.id) return; // tab refocus, keep current screen
   if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT') loadMe(session);

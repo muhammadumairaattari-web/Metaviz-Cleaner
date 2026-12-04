@@ -91,3 +91,4 @@ audio{width:100%;height:40px}
 .tpl{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .tpl .info{flex:1 1 200px;min-width:0}
 .tpl .acts{display:flex;gap:8px}
+[hidden]{display:none!important}

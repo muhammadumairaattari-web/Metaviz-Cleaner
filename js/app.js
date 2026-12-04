@@ -3,6 +3,8 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const app = document.getElementById('app');
 let me = null; // { id, full_name, role, checkout_time }
+let refreshTimer;
+let adminFilter = 'all';
 
 /* ---------- helpers ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,25 +20,54 @@ const fmtTime = (t) => {
 const fmtTs = (ts) => (ts ? fmtTime(new Date(ts).toTimeString().slice(0, 5)) : '');
 const fmtDate = (s) => new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const isHomeHash = () => /^(#\/?(\?.*)?)?$/.test(location.hash);
+const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 
+const PAL = [['#D8EBE5', '#0A5F4E'], ['#E3E8FB', '#2F3F9E'], ['#FBE6D5', '#8A4310'], ['#F3E1F0', '#7B2D72'], ['#DFF0F6', '#0E5A73']];
+const avatar = (name, size = 44) => {
+  let h = 0; for (const c of name || '?') h = (h * 31 + c.charCodeAt(0)) % 97;
+  const [bg, fg] = PAL[h % PAL.length];
+  return `<div class="avatar" style="width:${size}px;height:${size}px;background:${bg};color:${fg};font-size:${Math.round(size * 0.45)}px">${esc((name || '?')[0])}</div>`;
+};
+const ring = (done, total, size = 64) => {
+  const r = size / 2 - 6, C = 2 * Math.PI * r, pct = total ? done / total : 0, c = size / 2;
+  return `<div class="ring" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+    <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="#E1E9E6" stroke-width="6"/>
+    <circle class="rg" cx="${c}" cy="${c}" r="${r}" fill="none" stroke="#0E7C66" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - pct)).toFixed(1)}" transform="rotate(-90 ${c} ${c})" style="--c:${C.toFixed(1)}"/></svg>
+    ${size >= 56 ? `<b>${Math.round(pct * 100)}%</b>` : ''}</div>`;
+};
+
+const svg = (d, w = 22, sw = 2) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
-  check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
-  back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
-  out: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/></svg>',
-  cam: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
-  mic: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
-  minus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>',
-  dash: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>',
-  cal: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>',
+  check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 16, 3),
+  minus: svg('<path d="M6 12h12"/>', 16, 3),
+  back: svg('<path d="M15 5l-7 7 7 7"/>', 22, 2.4),
+  out: svg('<path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/>'),
+  cam: svg('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 26),
+  mic: svg('<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>'),
+  x: svg('<path d="M6 6l12 12M18 6L6 18"/>', 16, 2.6),
+  eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  dash: svg('<rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/>'),
+  cal: svg('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>'),
 };
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, action) {
   const t = document.getElementById('toast');
-  t.textContent = msg;
+  t.innerHTML = '';
+  const sp = document.createElement('span');
+  sp.textContent = msg;
+  t.append(sp);
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    b.onclick = () => { t.classList.remove('show'); action.fn(); };
+    t.append(b);
+  }
+  t.classList.toggle('act', !!action);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 6000 : 2800);
 }
 
 /** Bottom-sheet dialog. Resolves true / text (if `input`) / null (cancelled). */
@@ -47,7 +78,7 @@ function dialog({ title, body = '', ok = 'OK', cancel = 'Cancel', input = null, 
     ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <h3>${esc(title)}</h3>${body ? `<div class="muted">${body}</div>` : ''}
       ${input ? `<textarea rows="3" placeholder="${esc(input.placeholder || '')}"></textarea>` : ''}
-      <div class="col"><button class="btn ${danger ? 'danger' : ''}" data-ok>${esc(ok)}</button>
+      <div class="col" style="gap:10px"><button class="btn ${danger ? 'danger' : ''}" data-ok>${esc(ok)}</button>
       ${cancel ? `<button class="btn ghost" data-cancel>${esc(cancel)}</button>` : ''}</div></div>`;
     document.body.appendChild(ov);
     const ta = ov.querySelector('textarea');
@@ -59,14 +90,28 @@ function dialog({ title, body = '', ok = 'OK', cancel = 'Cancel', input = null, 
     const c = ov.querySelector('[data-cancel]');
     if (c) c.onclick = () => close(null);
     ov.onclick = (e) => { if (e.target === ov) close(null); };
-    if (ta) ta.focus();
+    ov.onkeydown = (e) => { if (e.key === 'Escape') close(null); };
+    (ta || ov.querySelector('[data-ok]')).focus();
   });
 }
 
-const loading = () => { app.innerHTML = '<div class="wrap"><p class="center muted" style="margin-top:40vh">Loading…</p></div>'; };
+function wireZoom(root) {
+  root.querySelectorAll('[data-zoom]').forEach((b) => b.onclick = () => {
+    const ov = document.createElement('div');
+    ov.className = 'lb';
+    ov.innerHTML = `<img src="${esc(b.dataset.zoom)}" alt="Photo"><button class="lbx" aria-label="Close">×</button>`;
+    ov.onclick = () => ov.remove();
+    document.body.appendChild(ov);
+  });
+}
+
+const loading = () => {
+  app.classList.remove('still');
+  app.innerHTML = `<div class="wrap"><div class="hdr"><div class="sk" style="height:46px;width:60%"></div><div class="sk" style="height:86px"></div></div>
+    <div class="main"><div class="sk" style="height:70px"></div><div class="sk" style="height:70px"></div><div class="sk" style="height:70px"></div></div></div>`;
+};
 
 function logState(l) {
-  // returns { label, cls } for a task log
   if (l.status === 'done') {
     if (l.review_status === 'approved') return { label: 'Approved', cls: '' };
     if (l.review_status === 'redo') return { label: 'Redone, awaiting review', cls: 'amber' };
@@ -83,6 +128,7 @@ function isOverdue(l) {
   const dl = l.task_templates?.deadline_time;
   return !!dl && dl.slice(0, 5) < nowHM();
 }
+const byDeadline = (a, b) => (a.task_templates.deadline_time || '99').localeCompare(b.task_templates.deadline_time || '99');
 
 async function signedUrls(atts) {
   if (!atts.length) return {};
@@ -94,16 +140,22 @@ async function signedUrls(atts) {
 
 /* ---------- auth ---------- */
 function viewLogin() {
+  app.classList.remove('still');
   app.innerHTML = `<div class="wrap">
-    <div class="login-top"><img src="icons/icon-192.png" alt=""><div style="font-size:26px;font-weight:700">Metaviz Cleaner</div><div style="opacity:.9">Daily cleaning tracker</div></div>
+    <div class="login-top"><img src="icons/icon-192.png" alt=""><div style="font-size:27px;font-weight:700;letter-spacing:-.02em">Metaviz Cleaner</div><div style="opacity:.9">Daily cleaning tracker</div></div>
     <form id="f" class="main" style="padding:28px 24px">
       <div><label for="em">Email</label><input id="em" type="email" autocomplete="username" required></div>
-      <div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
+      <div><label for="pw">Password</label><div class="pwrow"><input id="pw" type="password" autocomplete="current-password" required>
+        <button type="button" class="eye" id="eye" aria-label="Show password">${ICON.eye}</button></div></div>
       <div class="err" id="err" role="alert"></div>
       <button class="btn" id="go" type="submit">Log in</button>
       <p class="small muted center">Forgot your password? Ask the admin to reset it.</p>
-      <p class="small muted center">Tip: to get notifications and open it like an app, use your browser menu → <b>Add to Home screen</b>.</p>
+      <p class="small muted center">Tip: use your browser menu → <b>Add to Home screen</b> to open this like an app.</p>
     </form></div>`;
+  document.getElementById('eye').onclick = () => {
+    const i = document.getElementById('pw');
+    i.type = i.type === 'password' ? 'text' : 'password';
+  };
   document.getElementById('f').onsubmit = async (e) => {
     e.preventDefault();
     const btn = document.getElementById('go');
@@ -117,6 +169,7 @@ function viewLogin() {
 }
 
 async function logout() {
+  history.replaceState(null, '', location.pathname); // forget the old screen so the next user starts at home
   await sb.auth.signOut();
 }
 
@@ -135,35 +188,37 @@ async function viewCleaner(silent = false) {
     .select('*, task_templates(title,photo_required,deadline_time,once_date)')
     .eq('user_id', me.id).eq('task_date', d);
   if (error) throw error;
-  logs.sort((a, b) => (a.task_templates.deadline_time || '99').localeCompare(b.task_templates.deadline_time || '99'));
+  logs.sort(byDeadline);
   const done = logs.filter((l) => l.status !== 'pending').length;
   const open = logs.length - done;
-  const pct = logs.length ? Math.round((done / logs.length) * 100) : 0;
   const checkedOut = !!att?.check_out;
 
   const card = (l) => {
     const st = logState(l);
     const t = l.task_templates;
     const sub = l.status === 'done' ? `Done ${fmtTs(l.completed_at)}` : l.status === 'skipped' ? 'Skipped' : (t.deadline_time ? `Due by ${fmtTime(t.deadline_time)}` : 'Any time today');
-    return `<a class="task" href="#/task/${l.id}">
-      <div class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}">${l.status === 'done' ? ICON.check : l.status === 'skipped' ? ICON.minus : ''}</div>
-      <div class="grow"><div class="t">${esc(t.title)}</div><div class="small muted">${sub}</div></div>
+    const mark = l.status === 'done' ? ICON.check : l.status === 'skipped' ? ICON.minus : '';
+    return `<div class="task">
+      <button class="qc" data-q="${l.id}" aria-label="${l.status === 'pending' ? 'Mark ' + esc(t.title) + ' as done' : 'Open ' + esc(t.title)}"><span class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}">${mark}</span></button>
+      <a class="tinfo" href="#/task/${l.id}"><div class="grow"><div class="t">${esc(t.title)}</div><div class="small muted">${sub}</div></div>
       ${t.photo_required && l.status === 'pending' ? '<span class="pill amber">Photo required</span>' : ''}
-      ${st ? `<span class="pill ${st.cls}">${st.label}</span>` : ''}</a>`;
+      ${st ? `<span class="pill ${st.cls}">${st.label}</span>` : ''}</a></div>`;
   };
   const assignedHtml = logs.filter((l) => l.task_templates.once_date).map(card).join('');
   const routineHtml = logs.filter((l) => !l.task_templates.once_date).map(card).join('');
 
+  app.classList.toggle('still', silent);
   app.innerHTML = `<div class="wrap">
     <div class="hdr">
-      <div class="row"><div class="avatar">${esc((me.full_name || '?')[0])}</div>
-        <div class="grow"><div class="small" style="opacity:.9">Hello</div><div style="font-size:18px;font-weight:700">${esc(me.full_name)}</div></div>
-        ${att?.check_in ? `<div class="chip">In ${fmtTs(att.check_in)}</div>` : ''}
+      <div class="row"><div class="avatar light">${esc((me.full_name || '?')[0])}</div>
+        <div class="grow"><div class="hello">${greet()}</div><div class="who">${esc(me.full_name)}</div></div>
         <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div>
-      <div class="pcard"><div class="row" style="justify-content:space-between"><b>Today's progress</b><span class="small muted">${esc(fmtDate(d))}</span></div>
-        <div class="bar"><i style="width:${pct}%"></i></div><div class="small muted">${done} of ${logs.length} tasks finished</div></div>
+      <div class="pcard">${ring(done, logs.length, 64)}
+        <div><div class="t1">Today's progress</div><div class="small muted">${done} of ${logs.length} tasks finished</div>
+        <div class="small muted">${esc(fmtDate(d))}${att?.check_in ? ' · In ' + fmtTs(att.check_in) : ''}</div></div></div>
     </div>
     <div class="main">
+      ${logs.length && !open ? `<div class="allgood"><span class="box">${ICON.check}</span>All tasks finished. You can check out.</div>` : ''}
       ${assignedHtml ? `<h2 class="h2">Assigned by admin</h2>${assignedHtml}` : ''}
       ${routineHtml ? `<h2 class="h2">Daily routine</h2>${routineHtml}` : ''}
       ${logs.length ? '' : '<div class="card muted center">No tasks scheduled for today.</div>'}
@@ -175,9 +230,23 @@ async function viewCleaner(silent = false) {
   if (silent) window.scrollTo(0, scrollY0);
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    if (document.visibilityState === 'visible' && !document.querySelector('.ov') && /^(#\/?(\?.*)?)?$/.test(location.hash)) viewCleaner(true).catch(() => {});
+    if (document.visibilityState === 'visible' && !document.querySelector('.ov') && isHomeHash()) viewCleaner(true).catch(() => {});
   }, 45000);
   document.getElementById('lo').onclick = logout;
+
+  // one-tap complete for simple tasks (with Undo); photo tasks open the detail screen
+  app.querySelectorAll('[data-q]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.q;
+    const l = logs.find((x) => x.id === id);
+    if (!l) return;
+    if (l.status !== 'pending') { location.hash = '#/task/' + id; return; }
+    if (l.task_templates.photo_required) { location.hash = '#/task/' + id; toast('Add a photo to finish this task'); return; }
+    const { error: e } = await sb.from('task_logs').update({ status: 'done', completed_at: new Date().toISOString(), skip_reason: null }).eq('id', id);
+    if (e) return toast(e.message);
+    await viewCleaner(true);
+    toast('Marked as done', { label: 'Undo', fn: async () => { await sb.from('task_logs').update({ status: 'pending', completed_at: null }).eq('id', id); viewCleaner(true); } });
+  });
+
   const co = document.getElementById('co');
   if (co) co.onclick = async () => {
     const yes = await dialog({
@@ -213,7 +282,7 @@ async function uploadProof(kind, blob, ext, logId) {
 /* ---------- cleaner: task detail ---------- */
 async function viewTask(id) {
   loading();
-  const { data: log, error } = await sb.from('task_logs').select('*, task_templates(title,photo_required,deadline_time)').eq('id', id).single();
+  const { data: log, error } = await sb.from('task_logs').select('*, task_templates(title,photo_required,deadline_time,once_date)').eq('id', id).single();
   if (error) throw error;
   const { data: atts } = await sb.from('attachments').select('*').eq('log_id', id).order('created_at');
   const urls = await signedUrls(atts);
@@ -222,19 +291,21 @@ async function viewTask(id) {
   const t = log.task_templates;
   const editable = log.status === 'pending';
 
+  app.classList.remove('still');
   app.innerHTML = `<div class="wrap">
     <div class="hdr"><div class="row"><a class="iconbtn" href="#/" aria-label="Back">${ICON.back}</a>
-      <div class="grow"><div style="font-size:18px;font-weight:700">${esc(t.title)}</div>
-      <div class="small" style="opacity:.9">${t.deadline_time ? 'Due by ' + fmtTime(t.deadline_time) : 'Any time today'}</div></div></div></div>
+      <div class="grow"><div class="who" style="font-size:19px">${esc(t.title)}</div>
+      <div class="hello">${t.once_date ? 'Assigned by admin · ' : ''}${t.deadline_time ? 'Due by ' + fmtTime(t.deadline_time) : 'Any time today'}</div></div></div></div>
     <div class="main">
       ${log.review_status === 'redo' && editable ? `<div class="alert red"><b>Admin asked you to redo this.</b><br>${esc(log.review_comment || '')}</div>` : ''}
-      ${log.review_status === 'approved' ? '<div class="alert" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-dark)">Approved by admin.</div>' : ''}
+      ${log.review_status === 'approved' ? '<div class="alert green">Approved by admin.</div>' : ''}
       ${log.review_comment && log.review_status !== 'redo' ? `<div class="card small">Admin: ${esc(log.review_comment)}</div>` : ''}
-      ${t.photo_required && editable ? '<div class="alert">A photo is required to complete this task.</div>' : ''}
+      ${t.photo_required && editable && !photos.length ? '<div class="alert">A photo is required to complete this task.</div>' : ''}
       ${log.skip_reason ? `<div class="card small">Skipped: ${esc(log.skip_reason)}</div>` : ''}
 
       <div class="card col"><b>Photos</b>
-        <div class="photos">${photos.map((a) => `<img src="${esc(urls[a.path] || '')}" alt="Task photo">`).join('')}
+        <div class="photos">${photos.map((a) => `<div class="ph" data-zoom="${esc(urls[a.path] || '')}" role="button" tabindex="0" aria-label="View photo"><img src="${esc(urls[a.path] || '')}" alt="Task photo">
+            ${editable ? `<button class="x" data-rm="${a.id}" data-path="${esc(a.path)}" aria-label="Remove photo">${ICON.x}</button>` : ''}</div>`).join('')}
           ${editable ? `<label class="addph" for="ph">${ICON.cam}Add photo</label><input id="ph" type="file" accept="image/*" capture="environment" hidden>` : ''}
         </div>${!photos.length && !editable ? '<span class="muted small">No photos</span>' : ''}</div>
 
@@ -249,7 +320,24 @@ async function viewTask(id) {
       <button class="btn ghost" id="skip">Could not do it today</button></div>` : ''}
   </div>`;
 
+  // photo zoom (div role=button, so the remove button inside can be clicked separately)
+  app.querySelectorAll('.ph[data-zoom]').forEach((el) => {
+    const open = () => { const ov = document.createElement('div'); ov.className = 'lb'; ov.innerHTML = `<img src="${esc(el.dataset.zoom)}" alt="Photo"><button class="lbx" aria-label="Close">×</button>`; ov.onclick = () => ov.remove(); document.body.appendChild(ov); };
+    el.onclick = (e) => { if (e.target.closest('.x')) return; open(); };
+    el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+  });
+
   if (!editable) return;
+
+  app.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async (e) => {
+    e.stopPropagation();
+    const yes = await dialog({ title: 'Remove this photo?', ok: 'Remove', danger: true });
+    if (!yes) return;
+    await sb.storage.from('proofs').remove([b.dataset.path]);
+    const { error: er } = await sb.from('attachments').delete().eq('id', b.dataset.rm);
+    if (er) return toast(er.message);
+    viewTask(id);
+  });
 
   document.getElementById('ph').onchange = async (e) => {
     const f = e.target.files[0];
@@ -260,6 +348,7 @@ async function viewTask(id) {
   };
 
   const recBtn = document.getElementById('rec');
+  const recLabel = recBtn.querySelector('span');
   let rec = null;
   recBtn.onclick = async () => {
     if (rec && rec.state === 'recording') { rec.stop(); return; }
@@ -269,35 +358,36 @@ async function viewTask(id) {
       const chunks = [];
       rec = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
       rec.ondataavailable = (e) => chunks.push(e.data);
-      let timer;
+      let tick, started = Date.now();
       rec.onstop = async () => {
-        clearTimeout(timer);
+        clearInterval(tick);
         stream.getTracks().forEach((tr) => tr.stop());
+        recBtn.classList.remove('rec');
         const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
         const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
         toast('Uploading voice note…');
         try { await uploadProof('voice', new Blob(chunks, { type }), ext, id); viewTask(id); }
-        catch (err) { toast('Upload failed: ' + err.message); recBtn.querySelector('span').textContent = 'Record voice note'; }
+        catch (err) { toast('Upload failed: ' + err.message); recLabel.textContent = 'Record voice note'; }
       };
       rec.start();
-      recBtn.querySelector('span').textContent = 'Recording… tap to stop';
-      timer = setTimeout(() => rec.state === 'recording' && rec.stop(), 30000);
+      recBtn.classList.add('rec');
+      const paint = () => { const s = Math.min(30, Math.floor((Date.now() - started) / 1000)); recLabel.innerHTML = `<i class="dot"></i> Recording 0:${pad(s)} / 0:30 · tap to stop`; };
+      paint();
+      tick = setInterval(() => { paint(); if (Date.now() - started >= 30000 && rec.state === 'recording') rec.stop(); }, 500);
     } catch { toast('Microphone permission is needed.'); }
   };
-
-  const saveNote = () => sb.from('task_logs').update({ note: document.getElementById('nt').value.trim() || null }).eq('id', id);
 
   document.getElementById('done').onclick = async () => {
     if (t.photo_required && !photos.length) return toast('Please add a photo first.');
     const { error: e } = await sb.from('task_logs').update({ status: 'done', completed_at: new Date().toISOString(), skip_reason: null, note: document.getElementById('nt').value.trim() || null }).eq('id', id);
     if (e) return toast(e.message);
+    toast('Task done. Well done!');
     location.hash = '#/';
   };
   document.getElementById('skip').onclick = async () => {
     const reason = await dialog({ title: 'Why could it not be done?', ok: 'Skip task', input: { placeholder: 'e.g. Room was locked, raining…', required: true } });
     if (!reason) return;
-    await saveNote();
-    const { error: e } = await sb.from('task_logs').update({ status: 'skipped', skip_reason: reason, completed_at: new Date().toISOString() }).eq('id', id);
+    const { error: e } = await sb.from('task_logs').update({ status: 'skipped', skip_reason: reason, completed_at: new Date().toISOString(), note: document.getElementById('nt').value.trim() || null }).eq('id', id);
     if (e) return toast(e.message);
     location.hash = '#/';
   };
@@ -307,8 +397,8 @@ async function viewTask(id) {
 function adminShell(active, inner, cls = '') {
   return `<div class="wrap ${cls}">${inner}
     <nav class="nav" aria-label="Main"><div>
-      <a href="#/" class="${active === 'dash' ? 'on' : ''}">${ICON.dash}Dashboard</a>
-      <a href="#/schedule" class="${active === 'sched' ? 'on' : ''}">${ICON.cal}Schedule</a>
+      <a href="#/" class="${active === 'dash' ? 'on' : ''}"><span class="ic">${ICON.dash}</span>Dashboard</a>
+      <a href="#/schedule" class="${active === 'sched' ? 'on' : ''}"><span class="ic">${ICON.cal}</span>Schedule</a>
     </div></nav></div>`;
 }
 
@@ -327,7 +417,6 @@ async function cleanup30() {
 let cleaned = false;
 
 /* ---------- admin: dashboard ---------- */
-let refreshTimer;
 async function viewAdmin(silent = false) {
   const scrollY0 = window.scrollY;
   if (!silent) loading();
@@ -347,6 +436,7 @@ async function viewAdmin(silent = false) {
   const done = logs.filter((l) => l.status === 'done').length;
   const open = logs.filter((l) => l.status === 'pending');
   const overdue = logs.filter(isOverdue);
+  const needsReview = logs.filter((l) => l.status === 'done' && l.review_status === 'none');
 
   const alerts = [];
   for (const p of people || []) {
@@ -357,30 +447,35 @@ async function viewAdmin(silent = false) {
     else mine.filter(isOverdue).forEach((l) => alerts.push(['amber', `<b>${esc(p.full_name)}</b>: “${esc(l.task_templates.title)}” is overdue (due ${fmtTime(l.task_templates.deadline_time) || 'earlier'}).`]));
     if (isToday && !a?.check_in && mine.length && nowHM() > '10:00') alerts.push(['amber', `<b>${esc(p.full_name)}</b> has not checked in yet.`]);
   }
-  const toReview = logs.filter((l) => l.status === 'done' && l.review_status === 'none').length;
+
+  const FILTERS = [['all', 'All', logs.length], ['review', 'Review', needsReview.length], ['open', 'Open', open.length], ['overdue', 'Overdue', overdue.length]];
+  if (!FILTERS.some(([k]) => k === adminFilter)) adminFilter = 'all';
+  const pass = (l) => adminFilter === 'all' || (adminFilter === 'review' && l.status === 'done' && l.review_status === 'none')
+    || (adminFilter === 'open' && l.status === 'pending') || (adminFilter === 'overdue' && isOverdue(l));
 
   const cards = (people || []).map((p) => {
-    const mine = logs.filter((l) => l.user_id === p.id).sort((a, b) => (a.task_templates.deadline_time || '99').localeCompare(b.task_templates.deadline_time || '99'));
-    const dn = mine.filter((l) => l.status !== 'pending').length;
-    const pct = mine.length ? Math.round((dn / mine.length) * 100) : 0;
+    const all = logs.filter((l) => l.user_id === p.id);
+    const mine = all.filter(pass).sort(byDeadline);
+    if (adminFilter !== 'all' && !mine.length) return '';
+    const dn = all.filter((l) => l.status !== 'pending').length;
     const a = att[p.id];
-    return `<div class="card col">
-      <div class="row"><div class="avatar" style="background:var(--primary-soft)">${esc(p.full_name[0] || '?')}</div>
+    return `<div class="card col" style="gap:10px">
+      <div class="row">${avatar(p.full_name, 46)}
         <div class="grow"><b>${esc(p.full_name)}</b><div class="small muted">${a?.check_in ? 'In ' + fmtTs(a.check_in) : 'Not checked in'}${a?.check_out ? ' · Out ' + fmtTs(a.check_out) : ''}</div></div>
-        <b style="color:var(--primary)">${dn}/${mine.length}</b></div>
-      <div class="bar"><i style="width:${pct}%"></i></div>
-      ${mine.map((l) => { const st = logState(l); return `<a class="row" href="#/review/${l.id}" style="padding:6px 0;border-top:1px solid var(--line)">
-        <div class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}" style="width:22px;height:22px;border-radius:11px">${l.status === 'done' ? ICON.check.replace(/16/g, '12') : l.status === 'skipped' ? ICON.minus.replace(/16/g, '12') : ''}</div>
-        <div class="grow small">${esc(l.task_templates.title)}</div>${st ? `<span class="pill ${st.cls}">${st.label}</span>` : ''}</a>`; }).join('') || '<div class="small muted">No tasks</div>'}
+        <div style="text-align:center"><div style="font-weight:700;color:var(--primary)">${dn}/${all.length}</div></div>${ring(dn, all.length, 48)}</div>
+      ${mine.map((l) => { const st = logState(l); return `<a class="row" href="#/review/${l.id}" style="padding:9px 0;border-top:1px solid var(--line);min-height:44px">
+        <span class="box ${l.status === 'done' ? 'done' : l.status === 'skipped' ? 'skip' : ''}" style="width:22px;height:22px;border-width:2px">${l.status === 'done' ? ICON.check.replace(/16/g, '12') : l.status === 'skipped' ? ICON.minus.replace(/16/g, '12') : ''}</span>
+        <div class="grow small" style="font-size:14px">${l.task_templates.once_date ? '<span class="pill amber" style="margin-right:6px">Assigned</span>' : ''}${esc(l.task_templates.title)}</div>${st ? `<span class="pill ${st.cls}">${st.label}</span>` : ''}</a>`; }).join('') || '<div class="small muted">No tasks</div>'}
     </div>`;
   }).join('');
 
+  app.classList.toggle('still', silent);
   app.innerHTML = adminShell('dash', `
     <div class="hdr dark">
-      <div class="row"><div class="avatar">${esc((me.full_name || '?')[0])}</div>
-        <div class="grow"><div class="small" style="opacity:.85">Admin</div><div style="font-size:18px;font-weight:700">${esc(me.full_name)}</div></div>
+      <div class="row"><div class="avatar light">${esc((me.full_name || '?')[0])}</div>
+        <div class="grow"><div class="hello">${greet()}, admin</div><div class="who">${esc(me.full_name)}</div></div>
         <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div>
-      <div class="row" style="flex-wrap:wrap"><input id="dt" type="date" value="${d}" aria-label="Date" style="max-width:180px;min-height:40px">
+      <div class="row" style="flex-wrap:wrap"><input id="dt" type="date" value="${d}" aria-label="Date" style="max-width:180px;min-height:42px">
         ${isToday ? '' : '<a class="chip" href="#/">Back to today</a>'}<span class="small grow" style="text-align:right;opacity:.85;white-space:nowrap">${esc(fmtDate(d))}</span></div>
       <div class="stats"><div class="stat"><b>${done}</b><span>Done</span></div>
         <div class="stat amber"><b>${open.length}</b><span>Open</span></div>
@@ -388,24 +483,25 @@ async function viewAdmin(silent = false) {
     </div>
     <div class="main">
       ${alerts.map(([c, m]) => `<div class="alert ${c === 'red' ? 'red' : ''}">${m}</div>`).join('')}
-      ${toReview ? `<div class="alert" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-dark)">${toReview} finished task${toReview > 1 ? 's' : ''} waiting for your review.</div>` : ''}
-      <h2 class="h2">Cleaners</h2>
-      ${cards ? `<div class="cards">${cards}</div>` : '<div class="card muted center">No cleaners yet. Create users in Supabase and run 02_setup_users.sql.</div>'}
+      ${needsReview.length ? `<div class="alert green">${needsReview.length} finished task${needsReview.length > 1 ? 's' : ''} waiting for your review.</div>` : ''}
+      <div class="chips" role="tablist" aria-label="Filter tasks">${FILTERS.map(([k, n, c]) => `<button class="chipf ${adminFilter === k ? 'on' : ''}" data-f="${k}" role="tab" aria-selected="${adminFilter === k}">${n}<b>${c}</b></button>`).join('')}</div>
+      ${cards ? `<div class="cards col">${cards}</div>` : `<div class="card muted center">${(people || []).length ? 'Nothing to show for this filter.' : 'No cleaners yet. Create users in Supabase and run 02_setup_users.sql.'}</div>`}
       <p class="small muted center">Photos and voice notes are deleted automatically after 30 days.</p>
     </div>`, 'wide');
   if (silent) window.scrollTo(0, scrollY0);
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    if (document.visibilityState === 'visible' && !document.querySelector('.ov') && /^(#\/?(\?.*)?)?$/.test(location.hash)) viewAdmin(true).catch(() => {});
+    if (document.visibilityState === 'visible' && !document.querySelector('.ov') && isHomeHash()) viewAdmin(true).catch(() => {});
   }, 60000);
   document.getElementById('lo').onclick = logout;
   document.getElementById('dt').onchange = (e) => { location.hash = e.target.value === todayStr() ? '#/' : `#/?d=${e.target.value}`; };
+  app.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { adminFilter = b.dataset.f; viewAdmin(true); });
 }
 
 /* ---------- admin: review ---------- */
 async function viewReview(id) {
   loading();
-  const { data: log, error } = await sb.from('task_logs').select('*, task_templates(title,deadline_time,photo_required), profiles:user_id(full_name)').eq('id', id).single();
+  const { data: log, error } = await sb.from('task_logs').select('*, task_templates(title,deadline_time,photo_required,once_date), profiles:user_id(full_name)').eq('id', id).single();
   if (error) throw error;
   const { data: atts } = await sb.from('attachments').select('*').eq('log_id', id).order('created_at');
   const urls = await signedUrls(atts);
@@ -413,25 +509,27 @@ async function viewReview(id) {
   const voices = atts.filter((a) => a.kind === 'voice');
   const st = logState(log);
 
+  app.classList.remove('still');
   app.innerHTML = adminShell('dash', `
     <div class="hdr dark"><div class="row"><a class="iconbtn" href="#/?d=${log.task_date}" aria-label="Back">${ICON.back}</a>
-      <div class="grow"><div style="font-size:18px;font-weight:700">${esc(log.task_templates.title)}</div>
-        <div class="small" style="opacity:.85">${esc(log.profiles?.full_name)} · ${esc(fmtDate(log.task_date))}${log.completed_at ? ' · ' + fmtTs(log.completed_at) : ''}</div></div>
+      <div class="grow"><div class="who" style="font-size:19px">${esc(log.task_templates.title)}</div>
+        <div class="hello">${esc(log.profiles?.full_name)} · ${esc(fmtDate(log.task_date))}${log.completed_at ? ' · ' + fmtTs(log.completed_at) : ''}</div></div>
       ${st ? `<span class="pill ${st.cls}">${st.label}</span>` : '<span class="pill">Pending</span>'}</div></div>
     <div class="main">
       ${log.skip_reason ? `<div class="alert">Skipped. Reason: ${esc(log.skip_reason)}</div>` : ''}
       ${log.note ? `<div class="card"><b>Cleaner's note</b><div class="muted">${esc(log.note)}</div></div>` : ''}
       <div class="card col"><b>Photos (${photos.length})</b>
-        <div class="photos big">${photos.map((a) => `<a href="${esc(urls[a.path] || '')}" target="_blank" rel="noopener" style="display:contents"><img src="${esc(urls[a.path] || '')}" alt="Task photo"></a>`).join('') || '<span class="muted small">No photos</span>'}</div></div>
+        <div class="photos big">${photos.map((a) => `<button class="ph" data-zoom="${esc(urls[a.path] || '')}" aria-label="View photo"><img src="${esc(urls[a.path] || '')}" alt="Task photo"></button>`).join('') || '<span class="muted small">No photos</span>'}</div></div>
       <div class="card col"><b>Voice notes (${voices.length})</b>
         ${voices.map((a) => `<audio controls preload="none" src="${esc(urls[a.path] || '')}"></audio>`).join('') || '<span class="muted small">No voice notes</span>'}</div>
       <div class="card"><label for="cm">Your comment</label>
         <textarea id="cm" rows="2" placeholder="e.g. Please wipe the mirror again">${esc(log.review_comment || '')}</textarea></div>
       <p class="small muted center">Photos and voice notes are deleted automatically after 30 days.</p>
     </div>
-    <div class="bottom" style="bottom:64px"><div class="row">
+    <div class="bottom" style="bottom:66px"><div class="row">
       <button class="btn" id="ok" ${log.status === 'pending' ? 'disabled' : ''}>Looks good</button>
       <button class="btn danger" id="redo">Do it again</button></div></div>`, 'mid');
+  wireZoom(app);
 
   const review = async (status) => {
     const comment = document.getElementById('cm').value.trim() || null;
@@ -439,8 +537,14 @@ async function viewReview(id) {
     const patch = status === 'redo' ? { review_status: 'redo', review_comment: comment, status: 'pending', completed_at: null } : { review_status: 'approved', review_comment: comment };
     const { error: e } = await sb.from('task_logs').update(patch).eq('id', id);
     if (e) return toast(e.message);
-    toast(status === 'redo' ? 'Sent back to cleaner' : 'Approved');
-    location.hash = `#/?d=${log.task_date}`;
+    // after approving, jump straight to the next task that needs review
+    let next = null;
+    if (status === 'approved') {
+      const { data: rest } = await sb.from('task_logs').select('id,status,review_status').eq('task_date', log.task_date).eq('status', 'done').eq('review_status', 'none');
+      next = (rest || []).find((r) => r.id !== id);
+    }
+    if (next) { toast('Approved. Next task to review'); location.hash = `#/review/${next.id}`; }
+    else { toast(status === 'redo' ? 'Sent back to cleaner' : 'Approved'); location.hash = `#/?d=${log.task_date}`; }
   };
   document.getElementById('ok').onclick = () => review('approved');
   document.getElementById('redo').onclick = () => review('redo');
@@ -454,7 +558,6 @@ async function viewSchedule() {
     sb.from('profiles').select('id,full_name').eq('role', 'cleaner').order('full_name'),
   ]);
   if (error) throw error;
-  const name = Object.fromEntries((people || []).map((p) => [p.id, p.full_name]));
   const when = (t) => t.once_date ? `Assigned for ${t.once_date}` : (t.days.length === 7 ? 'Every day' : [...t.days].sort().map((i) => DAYS[i]).join(', '));
 
   const groups = (people || []).map((p) => {
@@ -467,13 +570,14 @@ async function viewSchedule() {
         <button class="btn danger sm" data-del="${t.id}" aria-label="Delete">Delete</button></div></div>`).join('') || '<div class="card muted small">No tasks</div>');
   }).join('');
 
+  app.classList.remove('still');
   app.innerHTML = adminShell('sched', `
-    <div class="hdr dark"><div class="row"><div class="grow"><div style="font-size:20px;font-weight:700">Schedule</div>
-      <div class="small" style="opacity:.85">Recurring and one-off tasks</div></div>
+    <div class="hdr dark"><div class="row"><div class="grow"><div class="who">Schedule</div>
+      <div class="hello">Daily routine and assigned tasks</div></div>
       <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div></div>
     <div class="main">
       <form class="card col" id="nf">
-        <b>Add a task</b>
+        <b style="font-size:17px">Add a task</b>
         <div><label for="ti">Task</label><input id="ti" type="text" required maxlength="120" placeholder="e.g. Clean the pantry"></div>
         <div><label for="as">Assign to</label><select id="as" required>${(people || []).map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join('')}</select></div>
         <div><label>Task type</label><div class="days">
@@ -482,7 +586,7 @@ async function viewSchedule() {
         <div id="rt"><label>Repeats on</label><div class="days">${DAYS.map((n, i) => `<label><input type="checkbox" name="d" value="${i}" checked><span>${n}</span></label>`).join('')}</div></div>
         <div id="as1" hidden><label for="od">Date to do it</label><input id="od" type="date" value="${todayStr()}"></div>
         <div><label for="dl">Deadline (optional)</label><input id="dl" type="time"></div>
-        <label class="row" style="margin:0"><input id="pr" type="checkbox" style="width:22px;height:22px"> Photo is required</label>
+        <label class="row" style="margin:0;cursor:pointer"><input id="pr" type="checkbox" style="width:22px;height:22px;accent-color:#0E7C66"> Photo is required</label>
         <button class="btn" type="submit">Add task</button>
       </form>
       ${groups}
@@ -530,6 +634,7 @@ async function render() {
   if (!me) return viewLogin();
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
   const [route, arg] = path.split('/');
+  window.scrollTo(0, 0);
   try {
     if (me.role === 'admin') {
       if (route === 'review' && arg) return await viewReview(arg);
@@ -560,8 +665,7 @@ async function loadMe(session) {
 
 window.addEventListener('hashchange', render);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !me || document.querySelector('.ov')) return;
-  if (!/^(#\/?(\?.*)?)?$/.test(location.hash)) return;
+  if (document.visibilityState !== 'visible' || !me || document.querySelector('.ov') || !isHomeHash()) return;
   (me.role === 'admin' ? viewAdmin(true) : viewCleaner(true)).catch(() => {});
 });
 sb.auth.onAuthStateChange((event, session) => {

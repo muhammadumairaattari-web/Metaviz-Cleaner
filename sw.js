@@ -1,5 +1,5 @@
 // Network-first service worker: always tries the latest files, falls back to cache when offline.
-const CACHE = 'metaviz-cleaner-v1';
+const CACHE = 'metaviz-cleaner-v2';
 const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/config.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

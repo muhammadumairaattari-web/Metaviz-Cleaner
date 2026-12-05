@@ -51,6 +51,47 @@ const ICON = {
   cal: svg('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>'),
 };
 
+
+/* ---------- brand + motion helpers ---------- */
+const LOGO = `<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Metaviz Cleaner">
+  <rect width="100" height="100" rx="24" fill="#0E7C66"/>
+  <path class="m" d="M24 76V42L50 66L76 42V76" pathLength="100" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="spark" d="M70 10l3.4 8.6L82 22l-8.6 3.4L70 34l-3.4-8.6L58 22l8.6-3.4z" fill="#FFD166"/></svg>`;
+const bubbles = (n) => `<div class="bubbles" aria-hidden="true">${Array.from({ length: n }, (_, i) => {
+  const size = 14 + ((i * 37) % 46), left = (i * 53 + 7) % 96, dur = 9 + ((i * 5) % 8), delay = -((i * 3.7) % dur);
+  return `<i style="--s:${size}px;--l:${left}%;--d:${dur}s;--dl:${delay.toFixed(1)}s"></i>`;
+}).join('')}</div>`;
+const FX = bubbles(7);
+const emptyState = (title, sub = '') => `<div class="empty"><svg viewBox="0 0 64 64" width="72" height="72" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#D8EBE5"/><path class="spark" d="M32 14l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="#0E7C66"/><circle cx="48" cy="18" r="3" fill="#FFD166"/><circle cx="16" cy="46" r="2.5" fill="#FFD166"/></svg>
+  <b>${esc(title)}</b>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`;
+const reducedMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function celebrate() {
+  if (reducedMotion()) return;
+  const c = document.createElement('div');
+  c.className = 'confetti';
+  c.setAttribute('aria-hidden', 'true');
+  const cols = ['#0E7C66', '#FFD166', '#EF476F', '#118AB2', '#8ECAE6'];
+  for (let i = 0; i < 38; i++) {
+    const p = document.createElement('i');
+    p.style.cssText = `left:${Math.random() * 100}%;background:${cols[i % 5]};--x:${((Math.random() - 0.5) * 180).toFixed(0)}px;--r:${(Math.random() * 720).toFixed(0)}deg;animation-delay:${(Math.random() * 0.3).toFixed(2)}s;animation-duration:${(1.4 + Math.random()).toFixed(2)}s`;
+    c.append(p);
+  }
+  document.body.append(c);
+  setTimeout(() => c.remove(), 3000);
+}
+function countUp(root) {
+  root.querySelectorAll('[data-count]').forEach((el) => {
+    const n = Number(el.dataset.count);
+    if (!n || reducedMotion() || app.classList.contains('still')) { el.textContent = n; return; }
+    const t0 = performance.now();
+    const step = (t) => { const k = Math.min(1, (t - t0) / 650); el.textContent = Math.round(n * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); };
+    el.textContent = 0;
+    requestAnimationFrame(step);
+  });
+}
+const flag = (v) => { try { v ? sessionStorage.setItem('celebrate', '1') : sessionStorage.removeItem('celebrate'); } catch { /* ignore */ } };
+const flagged = () => { try { return sessionStorage.getItem('celebrate') === '1'; } catch { return false; } };
+
 let toastTimer;
 function toast(msg, action) {
   const t = document.getElementById('toast');
@@ -141,30 +182,47 @@ async function signedUrls(atts) {
 /* ---------- auth ---------- */
 function viewLogin() {
   app.classList.remove('still');
-  app.innerHTML = `<div class="wrap">
-    <div class="login-top"><img src="icons/icon-192.png" alt=""><div style="font-size:27px;font-weight:700;letter-spacing:-.02em">Metaviz Cleaner</div><div style="opacity:.9">Daily cleaning tracker</div></div>
-    <form id="f" class="main" style="padding:28px 24px">
-      <div><label for="em">Email</label><input id="em" type="email" autocomplete="username" required></div>
-      <div><label for="pw">Password</label><div class="pwrow"><input id="pw" type="password" autocomplete="current-password" required>
-        <button type="button" class="eye" id="eye" aria-label="Show password">${ICON.eye}</button></div></div>
-      <div class="err" id="err" role="alert"></div>
-      <button class="btn" id="go" type="submit">Log in</button>
-      <p class="small muted center">Forgot your password? Ask the admin to reset it.</p>
-      <p class="small muted center">Tip: use your browser menu → <b>Add to Home screen</b> to open this like an app.</p>
-    </form></div>`;
+  app.innerHTML = `<div class="auth">
+    ${bubbles(12)}
+    <div class="auth-wrap">
+      <div class="auth-hero"><div class="logo-wrap">${LOGO}</div>
+        <h1>Metaviz Cleaner</h1><p>Daily cleaning, checked and tracked.</p></div>
+      <form id="f" class="auth-card" novalidate>
+        <div><h2>Welcome back</h2><p class="muted" style="margin:4px 0 0">Log in to see today's tasks.</p></div>
+        <div><label for="em">Email</label><div class="field"><span class="fi">${svg('<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/>', 20)}</span>
+          <input id="em" type="email" autocomplete="username" inputmode="email" autocapitalize="off" placeholder="you@example.com" required></div></div>
+        <div><label for="pw">Password</label><div class="field"><span class="fi">${svg('<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 018 0v3"/>', 20)}</span>
+          <input id="pw" type="password" autocomplete="current-password" placeholder="Your password" required>
+          <button type="button" class="eye" id="eye" aria-label="Show password">${ICON.eye}</button></div></div>
+        <div class="err" id="err" role="alert"></div>
+        <button class="btn" id="go" type="submit"><span class="bt">Log in</span><i class="spin" aria-hidden="true"></i></button>
+        <p class="small muted center" style="margin:0">Forgot your password? Ask the admin to reset it.</p>
+        <p class="small muted center" style="margin:0">Tip: browser menu → <b>Add to Home screen</b> to open it like an app.</p>
+      </form>
+    </div></div>`;
   document.getElementById('eye').onclick = () => {
     const i = document.getElementById('pw');
     i.type = i.type === 'password' ? 'text' : 'password';
   };
   document.getElementById('f').onsubmit = async (e) => {
     e.preventDefault();
+    const em = document.getElementById('em').value.trim();
+    const pw = document.getElementById('pw').value;
+    const err = document.getElementById('err');
+    if (!em || !pw) { err.textContent = 'Enter your email and password.'; return; }
     const btn = document.getElementById('go');
+    err.textContent = '';
     btn.disabled = true;
-    const { error } = await sb.auth.signInWithPassword({
-      email: document.getElementById('em').value.trim(),
-      password: document.getElementById('pw').value,
-    });
-    if (error) { document.getElementById('err').textContent = 'Wrong email or password.'; btn.disabled = false; }
+    btn.classList.add('busy');
+    const { error } = await sb.auth.signInWithPassword({ email: em, password: pw });
+    if (error) {
+      err.textContent = 'Wrong email or password.';
+      btn.disabled = false;
+      btn.classList.remove('busy');
+      document.getElementById('f').classList.remove('shake');
+      void document.getElementById('f').offsetWidth;
+      document.getElementById('f').classList.add('shake');
+    }
   };
 }
 
@@ -209,7 +267,7 @@ async function viewCleaner(silent = false) {
 
   app.classList.toggle('still', silent);
   app.innerHTML = `<div class="wrap">
-    <div class="hdr">
+    <div class="hdr">${FX}
       <div class="row"><div class="avatar light">${esc((me.full_name || '?')[0])}</div>
         <div class="grow"><div class="hello">${greet()}</div><div class="who">${esc(me.full_name)}</div></div>
         <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div>
@@ -221,13 +279,14 @@ async function viewCleaner(silent = false) {
       ${logs.length && !open ? `<div class="allgood"><span class="box">${ICON.check}</span>All tasks finished. You can check out.</div>` : ''}
       ${assignedHtml ? `<h2 class="h2">Assigned by admin</h2>${assignedHtml}` : ''}
       ${routineHtml ? `<h2 class="h2">Daily routine</h2>${routineHtml}` : ''}
-      ${logs.length ? '' : '<div class="card muted center">No tasks scheduled for today.</div>'}
+      ${logs.length ? '' : emptyState('No tasks for today', 'Enjoy the quiet. New tasks from the admin will show up here.')}
     </div>
     <div class="bottom">${checkedOut
       ? `<div class="center muted">Checked out at ${fmtTs(att.check_out)}</div>`
       : `<button class="btn dark" id="co">Check out${open ? ` (${open} task${open > 1 ? 's' : ''} left)` : ''}</button>`}</div>
   </div>`;
   if (silent) window.scrollTo(0, scrollY0);
+  if (logs.length && !open && flagged()) { flag(false); celebrate(); }
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     if (document.visibilityState === 'visible' && !document.querySelector('.ov') && isHomeHash()) viewCleaner(true).catch(() => {});
@@ -243,6 +302,7 @@ async function viewCleaner(silent = false) {
     if (l.task_templates.photo_required) { location.hash = '#/task/' + id; toast('Add a photo to finish this task'); return; }
     const { error: e } = await sb.from('task_logs').update({ status: 'done', completed_at: new Date().toISOString(), skip_reason: null }).eq('id', id);
     if (e) return toast(e.message);
+    if (open - 1 === 0) flag(true);
     await viewCleaner(true);
     toast('Marked as done', { label: 'Undo', fn: async () => { await sb.from('task_logs').update({ status: 'pending', completed_at: null }).eq('id', id); viewCleaner(true); } });
   });
@@ -293,7 +353,7 @@ async function viewTask(id) {
 
   app.classList.remove('still');
   app.innerHTML = `<div class="wrap">
-    <div class="hdr"><div class="row"><a class="iconbtn" href="#/" aria-label="Back">${ICON.back}</a>
+    <div class="hdr">${FX}<div class="row"><a class="iconbtn" href="#/" aria-label="Back">${ICON.back}</a>
       <div class="grow"><div class="who" style="font-size:19px">${esc(t.title)}</div>
       <div class="hello">${t.once_date ? 'Assigned by admin · ' : ''}${t.deadline_time ? 'Due by ' + fmtTime(t.deadline_time) : 'Any time today'}</div></div></div></div>
     <div class="main">
@@ -381,6 +441,8 @@ async function viewTask(id) {
     if (t.photo_required && !photos.length) return toast('Please add a photo first.');
     const { error: e } = await sb.from('task_logs').update({ status: 'done', completed_at: new Date().toISOString(), skip_reason: null, note: document.getElementById('nt').value.trim() || null }).eq('id', id);
     if (e) return toast(e.message);
+    const { data: left } = await sb.from('task_logs').select('id,status').eq('user_id', me.id).eq('task_date', todayStr());
+    if ((left || []).length && (left || []).every((x) => x.status !== 'pending')) flag(true);
     toast('Task done. Well done!');
     location.hash = '#/';
   };
@@ -471,24 +533,25 @@ async function viewAdmin(silent = false) {
 
   app.classList.toggle('still', silent);
   app.innerHTML = adminShell('dash', `
-    <div class="hdr dark">
+    <div class="hdr dark">${FX}
       <div class="row"><div class="avatar light">${esc((me.full_name || '?')[0])}</div>
         <div class="grow"><div class="hello">${greet()}, admin</div><div class="who">${esc(me.full_name)}</div></div>
         <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div>
       <div class="row" style="flex-wrap:wrap"><input id="dt" type="date" value="${d}" aria-label="Date" style="max-width:180px;min-height:42px">
         ${isToday ? '' : '<a class="chip" href="#/">Back to today</a>'}<span class="small grow" style="text-align:right;opacity:.85;white-space:nowrap">${esc(fmtDate(d))}</span></div>
-      <div class="stats"><div class="stat"><b>${done}</b><span>Done</span></div>
-        <div class="stat amber"><b>${open.length}</b><span>Open</span></div>
-        <div class="stat red"><b>${overdue.length}</b><span>Overdue</span></div></div>
+      <div class="stats"><div class="stat"><b data-count="${done}">${done}</b><span>Done</span></div>
+        <div class="stat amber"><b data-count="${open.length}">${open.length}</b><span>Open</span></div>
+        <div class="stat red"><b data-count="${overdue.length}">${overdue.length}</b><span>Overdue</span></div></div>
     </div>
     <div class="main">
       ${alerts.map(([c, m]) => `<div class="alert ${c === 'red' ? 'red' : ''}">${m}</div>`).join('')}
       ${needsReview.length ? `<div class="alert green">${needsReview.length} finished task${needsReview.length > 1 ? 's' : ''} waiting for your review.</div>` : ''}
       <div class="chips" role="tablist" aria-label="Filter tasks">${FILTERS.map(([k, n, c]) => `<button class="chipf ${adminFilter === k ? 'on' : ''}" data-f="${k}" role="tab" aria-selected="${adminFilter === k}">${n}<b>${c}</b></button>`).join('')}</div>
-      ${cards ? `<div class="cards col">${cards}</div>` : `<div class="card muted center">${(people || []).length ? 'Nothing to show for this filter.' : 'No cleaners yet. Create users in Supabase and run 02_setup_users.sql.'}</div>`}
+      ${cards ? `<div class="cards col">${cards}</div>` : emptyState((people || []).length ? 'Nothing here' : 'No cleaners yet', (people || []).length ? 'No tasks match this filter.' : 'Create the cleaner accounts in Supabase, then run 02_setup_users.sql.')}
       <p class="small muted center">Photos and voice notes are deleted automatically after 30 days.</p>
     </div>`, 'wide');
   if (silent) window.scrollTo(0, scrollY0);
+  countUp(app);
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     if (document.visibilityState === 'visible' && !document.querySelector('.ov') && isHomeHash()) viewAdmin(true).catch(() => {});
@@ -511,7 +574,7 @@ async function viewReview(id) {
 
   app.classList.remove('still');
   app.innerHTML = adminShell('dash', `
-    <div class="hdr dark"><div class="row"><a class="iconbtn" href="#/?d=${log.task_date}" aria-label="Back">${ICON.back}</a>
+    <div class="hdr dark">${FX}<div class="row"><a class="iconbtn" href="#/?d=${log.task_date}" aria-label="Back">${ICON.back}</a>
       <div class="grow"><div class="who" style="font-size:19px">${esc(log.task_templates.title)}</div>
         <div class="hello">${esc(log.profiles?.full_name)} · ${esc(fmtDate(log.task_date))}${log.completed_at ? ' · ' + fmtTs(log.completed_at) : ''}</div></div>
       ${st ? `<span class="pill ${st.cls}">${st.label}</span>` : '<span class="pill">Pending</span>'}</div></div>
@@ -567,12 +630,12 @@ async function viewSchedule() {
         <div class="info"><b>${esc(t.title)}</b>
           <div class="small muted">${t.once_date ? '<span class="pill amber" style="margin-right:6px">Assigned</span>' : ''}${when(t)}${t.deadline_time ? ' · by ' + fmtTime(t.deadline_time) : ''}${t.photo_required ? ' · photo' : ''}</div></div>
         <div class="acts"><button class="btn ghost sm" data-toggle="${t.id}" data-active="${t.active}">${t.active ? 'Pause' : 'Resume'}</button>
-        <button class="btn danger sm" data-del="${t.id}" aria-label="Delete">Delete</button></div></div>`).join('') || '<div class="card muted small">No tasks</div>');
+        <button class="btn danger sm" data-del="${t.id}" aria-label="Delete">Delete</button></div></div>`).join('') || '<div class="card muted small center">No tasks yet</div>');
   }).join('');
 
   app.classList.remove('still');
   app.innerHTML = adminShell('sched', `
-    <div class="hdr dark"><div class="row"><div class="grow"><div class="who">Schedule</div>
+    <div class="hdr dark">${FX}<div class="row"><div class="grow"><div class="who">Schedule</div>
       <div class="hello">Daily routine and assigned tasks</div></div>
       <button class="iconbtn" id="lo" aria-label="Log out">${ICON.out}</button></div></div>
     <div class="main">
